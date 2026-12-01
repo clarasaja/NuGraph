@@ -56,15 +56,15 @@ class NuGraph2InferenceModule(torch.nn.Module):
         # (i.e. when the model was trained with --featext).
         if self.normf is not None:
             for p in self.planes:
+                # Un-normalise all 4 base features (wire, time, integral, rms) back to physical scales
+                raw_x = x[p] * self.normf[p][1] + self.normf[p][0]
+
                 # If the plane has too few hits or edges, use zero-valued extended features to avoid crashes in LArSoft.
                 if len(edge_index_plane[p]) < 2 or edge_index_plane[p].shape[1] < 3:
                     extended_vars = torch.zeros((x[p].shape[0], 4),dtype=x[p].dtype,device=x[p].device)
                 else:
                     # Reconstruct physical wire and time coordinates from normalized features
-                    wt_coords = torch.stack((
-                        x[p][:, 0] * self.normf[p][1][0] + self.normf[p][0][0],
-                        x[p][:, 1] * self.normf[p][1][1] + self.normf[p][0][1]
-                    ), dim=1)
+                    wt_coords = raw_x[:, :2]
                     
                     # Use local indices for the nodes of the current plane
                     idx = torch.arange(x[p].shape[0], device=x[p].device)
@@ -72,7 +72,7 @@ class NuGraph2InferenceModule(torch.nn.Module):
                     # Calculate the four extended features and append them to the input
                     extended_vars = calculate_features(wt_coords, edge_index_plane[p],idx)
                 
-                x[p] = torch.cat((x[p], extended_vars), dim=-1)
+                x[p] = torch.cat((raw_x, extended_vars), dim=-1)
         
         m = self.encoder(x)
         s = {p: x[p].detach().unsqueeze(1).expand(-1, len(self.semantic_classes), -1)
